@@ -60,6 +60,7 @@ import {
   DialogDescription,
 } from "@/components/ui/dialog";
 import { useToast } from "@/hooks/use-toast";
+import Link from "next/link";
 import { Badge } from "@/components/ui/badge";
 import { Textarea } from "@/components/ui/textarea";
 import { Separator } from "@/components/ui/separator";
@@ -764,6 +765,9 @@ export default function AdminPanel() {
           {userInfo && (
             <div className="flex items-center gap-4 mt-4 text-sm text-muted-foreground">
               <span>Welcome, {userInfo.name || userInfo.email || "User"}</span>
+              <Link href="/admin/admins" className="underline">
+                Manage admins
+              </Link>
               <Button
                 variant="ghost"
                 size="sm"

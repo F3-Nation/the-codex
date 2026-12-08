@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { readFileSync } from "node:fs";
+import { readdirSync, readFileSync } from "node:fs";
 import { test } from "node:test";
 import {
   ADMIN_SESSION_TTL_SECONDS,
@@ -7,6 +7,7 @@ import {
   resolveAdminEmail,
   verifySessionToken,
 } from "../src/lib/adminSessionToken";
+import { normalizeAdminEmail } from "../src/lib/adminEmail";
 
 const secret = "test-secret";
 const email = "admin@example.com";
@@ -54,15 +55,30 @@ test("a removed admin loses access with a still-valid token", async () => {
 });
 
 test("every admin server action checks the session first", () => {
-  const source = readFileSync("src/app/admin/actions.ts", "utf8");
-  const bodies = source.split(/^export /m).slice(1);
-  assert.ok(bodies.length > 0);
+  const files = readdirSync("src/app/admin", { recursive: true })
+    .map(String)
+    .filter((name) => name.endsWith("actions.ts"))
+    .map((name) => `src/app/admin/${name}`);
+  assert.ok(files.length >= 2);
 
-  for (const body of bodies) {
-    assert.match(
-      body,
-      /^async function \w+\([\s\S]*?\{\n {2}await requireAdmin\(\);\n/,
-      `unguarded export: ${body.split("\n")[0]}`,
-    );
+  for (const file of files) {
+    const source = readFileSync(file, "utf8");
+    const bodies = source.split(/^export (?!type )/m).slice(1);
+    assert.ok(bodies.length > 0);
+
+    for (const body of bodies) {
+      assert.match(
+        body,
+        /^async function \w+\([\s\S]*?\{\n {2}(?:const \w+ = )?await requireAdmin\(\);\n/,
+        `unguarded export in ${file}: ${body.split("\n")[0]}`,
+      );
+    }
+  }
+});
+
+test("admin emails are normalised and validated", () => {
+  assert.equal(normalizeAdminEmail("  New.Admin@F3.com "), "new.admin@f3.com");
+  for (const bad of ["", "name", "a@b", "a b@c.com", "a@b.com,c@d.com", 7]) {
+    assert.equal(normalizeAdminEmail(bad), null, String(bad));
   }
 });
