@@ -147,8 +147,13 @@ export function EntryGrid({ entries, label }: EntryGridProps) {
       </div>
 
       <div className="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-6">
-        {paginatedEntries.map((entry) => (
-          <EntryCard key={entry.id} entry={entry} />
+        {paginatedEntries.map((entry, i) => (
+          <EntryCard
+            key={entry.id}
+            entry={entry}
+            entries={entries}
+            index={startIndex + i}
+          />
         ))}
       </div>
     </div>
