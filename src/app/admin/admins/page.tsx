@@ -10,6 +10,26 @@ import { createAdmin, deleteAdmin, fetchAdmins } from "./actions";
 
 type Data = Awaited<ReturnType<typeof fetchAdmins>>;
 
+const formatDate = (value: Date) =>
+  new Date(value).toLocaleDateString(undefined, { dateStyle: "medium" });
+
+function details(admin: Data["admins"][number]): string {
+  const parts: string[] = [];
+  if (admin.addedAt) {
+    const by = admin.addedBy ? ` by ${admin.addedBy}` : "";
+    parts.push(`Added ${formatDate(admin.addedAt)}${by}`);
+  }
+  // Undefined means the database does not track sign-ins yet.
+  if (admin.lastSignInAt !== undefined) {
+    parts.push(
+      admin.lastSignInAt
+        ? `Last signed in ${formatDate(admin.lastSignInAt)}`
+        : "No sign-in recorded",
+    );
+  }
+  return parts.join(" · ");
+}
+
 export default function AdminsPage() {
   const [data, setData] = useState<Data | null>(null);
   const [loadFailed, setLoadFailed] = useState(false);
@@ -98,7 +118,13 @@ export default function AdminsPage() {
                   key={admin.email}
                   className="flex items-center justify-between gap-2 px-4 py-2"
                 >
-                  <span className="break-all">{admin.email}</span>
+                  <div className="mr-auto">
+                    {admin.name && <p className="font-medium">{admin.name}</p>}
+                    <p className="break-all">{admin.email}</p>
+                    <p className="text-xs text-muted-foreground">
+                      {details(admin)}
+                    </p>
+                  </div>
                   {isYou ? (
                     <span className="text-sm text-muted-foreground">You</span>
                   ) : (

@@ -6,6 +6,7 @@ import {
   endAdminSession,
   startAdminSession,
 } from "@/lib/adminSession";
+import { recordAdminSignIn } from "@/lib/admins";
 import { isAdminEmail } from "@/lib/api";
 
 interface OauthClient {
@@ -90,6 +91,7 @@ export async function signInAdmin(code: string): Promise<AdminSignInResult> {
   }
 
   await startAdminSession(user.email);
+  await recordAdminSignIn(user.email, user.name);
   return {
     ok: true,
     user: { sub: user.sub, name: user.name, email: user.email },
