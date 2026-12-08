@@ -280,7 +280,15 @@ export function SuggestionEditForm({
     };
 
     try {
-      await submitEditEntrySuggestion(submissionPayload);
+      const result = await submitEditEntrySuggestion(submissionPayload);
+      if (!result.ok) {
+        toast({
+          title: "Submission Failed",
+          description: result.error,
+          variant: "destructive",
+        });
+        return;
+      }
       toast({
         title: "Suggestion Submitted",
         description: `Your edit suggestions for "${entryToSuggestEditFor.name}" have been sent for review.`,

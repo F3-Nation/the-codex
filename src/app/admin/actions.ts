@@ -29,6 +29,7 @@ import type {
   EditEntrySuggestionData,
 } from "@/lib/types";
 import sgMail from "@sendgrid/mail";
+import { escapeHtml, singleLine } from "@/lib/emailSafety";
 
 if (process.env.SENDGRID_API_KEY) {
   sgMail.setApiKey(process.env.SENDGRID_API_KEY);
@@ -60,28 +61,30 @@ async function sendStatusUpdateNotification(
     const submitterMsg = {
       to: submission.submitterEmail,
       from: process.env.FROM_EMAIL!,
-      subject: `Submission ${status === "approved" ? "Approved" : "Update"}: ${entryName}`,
+      subject: singleLine(
+        `Submission ${status === "approved" ? "Approved" : "Update"}: ${entryName}`,
+      ),
       html:
         status === "approved"
           ? `
           <h2>Great news!</h2>
-          <p>Hi ${submission.submitterName},</p>
-          <p>Your ${isEdit ? "edit suggestion" : "entry suggestion"} for "<strong>${entryName}</strong>" has been <strong>approved</strong> and is now live!</p>
+          <p>Hi ${escapeHtml(submission.submitterName)},</p>
+          <p>Your ${isEdit ? "edit suggestion" : "entry suggestion"} for "<strong>${escapeHtml(entryName)}</strong>" has been <strong>approved</strong> and is now live!</p>
           <p>Thank you for contributing to the F3 community.</p>
           <br>
           <p>Keep the suggestions coming!</p>
         `
           : `
           <h2>Submission Update</h2>
-          <p>Hi ${submission.submitterName},</p>
-          <p>Thank you for your ${isEdit ? "edit suggestion" : "entry suggestion"} for "<strong>${entryName}</strong>".</p>
+          <p>Hi ${escapeHtml(submission.submitterName)},</p>
+          <p>Thank you for your ${isEdit ? "edit suggestion" : "entry suggestion"} for "<strong>${escapeHtml(entryName)}</strong>".</p>
           <p>After careful review, we've decided not to implement this suggestion at this time.</p>
           ${
             rejectionReason
               ? `
           <div style="background-color: #f3f4f6; border-left: 4px solid #ef4444; padding: 12px 16px; margin: 16px 0;">
             <p style="margin: 0; font-weight: bold; color: #1f2937;">Feedback from our team:</p>
-            <p style="margin: 8px 0 0 0; color: #374151;">${rejectionReason.replace(/\n/g, "<br>")}</p>
+            <p style="margin: 8px 0 0 0; color: #374151;">${escapeHtml(rejectionReason).replace(/\n/g, "<br>")}</p>
           </div>
           `
               : ""
@@ -101,13 +104,15 @@ async function sendStatusUpdateNotification(
     const adminMsg = {
       to: process.env.FROM_EMAIL!,
       from: process.env.FROM_EMAIL!,
-      subject: `Submission ${status === "approved" ? "✅ Approved" : "❌ Rejected"}: ${entryName}`,
+      subject: singleLine(
+        `Submission ${status === "approved" ? "✅ Approved" : "❌ Rejected"}: ${entryName}`,
+      ),
       html: `
         <h2>Submission ${status === "approved" ? "Approved" : "Rejected"}</h2>
         <p><strong>Action:</strong> ${status === "approved" ? "✅ APPROVED" : "❌ REJECTED"}</p>
         <p><strong>Type:</strong> ${isEdit ? "Edit Suggestion" : "New Entry"}</p>
-        <p><strong>Entry:</strong> ${entryName}</p>
-        <p><strong>Submitter:</strong> ${submission.submitterName} (${submission.submitterEmail})</p>
+        <p><strong>Entry:</strong> ${escapeHtml(entryName)}</p>
+        <p><strong>Submitter:</strong> ${escapeHtml(submission.submitterName)} (${escapeHtml(submission.submitterEmail)})</p>
         <p><strong>Submission ID:</strong> ${submission.id}</p>
         <br>
         ${
