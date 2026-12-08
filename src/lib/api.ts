@@ -1,7 +1,7 @@
 // src/lib/api.ts
 import "server-only";
 import { SubmissionAlreadyHandledError } from "@/lib/submissionResult";
-import { linkedEntryIds } from "@/lib/mentions";
+import { linkedEntryIds, mentionIdsFromHtml } from "@/lib/mentions";
 import type {
   AnyEntry,
   ExiconEntry,
@@ -265,10 +265,6 @@ export async function processAndSaveReferences(
         ),
       ];
 
-      if (mentionedNames.length === 0) {
-        return [];
-      }
-
       for (const name of mentionedNames) {
         try {
           const targetId = await getEntryIdByName(name);
@@ -281,6 +277,10 @@ export async function processAndSaveReferences(
       }
     }
 
+    // One row per target: (source, target) is unique.
+    resolvedReferences = [
+      ...new Map(resolvedReferences.map((ref) => [ref.id, ref])).values(),
+    ];
     const mentionedEntryIds = resolvedReferences.map((ref) => ref.id);
 
     const updateResult = await dbClient.query(
@@ -294,7 +294,7 @@ export async function processAndSaveReferences(
       );
     }
 
-    const deleteResult = await dbClient.query(
+    await dbClient.query(
       "DELETE FROM entry_references WHERE source_entry_id = $1",
       [entryId],
     );
@@ -317,14 +317,10 @@ export async function processAndSaveReferences(
         const ref = referencesToInsert[i];
         const newId = currentMaxId + i + 1;
 
-        try {
-          const insertResult = await dbClient.query(
-            "INSERT INTO entry_references (id, source_entry_id, target_entry_id, context) VALUES ($1, $2, $3, $4) RETURNING id",
-            [newId, entryId, ref.id, ""],
-          );
-        } catch (insertError) {
-          console.error(`❌ Error inserting reference ${newId}:`, insertError);
-        }
+        await dbClient.query(
+          "INSERT INTO entry_references (id, source_entry_id, target_entry_id, context) VALUES ($1, $2, $3, $4)",
+          [newId, entryId, ref.id, ""],
+        );
       }
     }
 
@@ -611,7 +607,7 @@ export const updateEntryInDatabase = async (
   try {
     await client.query("BEGIN");
 
-    const { id, name, description, type, mentionedEntries } = entry;
+    const { id, name, description, type } = entry;
     const videoLink =
       type === "exicon" ? (entry as ExiconEntry).videoLink || null : null;
 
@@ -692,38 +688,13 @@ export const updateEntryInDatabase = async (
       }
     }
 
-    try {
-    } catch (referenceError) {
-      console.error("Error processing references:", referenceError);
-
-      if ((referenceError as any).code === "25P02") {
-        console.error(
-          "Transaction was aborted, rolling back and retrying without problematic operations...",
-        );
-        await client.query("ROLLBACK");
-
-        await client.query("BEGIN");
-
-        await client.query(
-          "UPDATE entries SET title = $1, definition = $2, type = $3, aliases = $4, video_link = $5, updated_at = NOW() WHERE id = $6",
-          [name, description, type, aliasesJson, videoLink, id],
-        );
-
-        try {
-          const processedReferences = await processAndSaveReferences(
-            id,
-            description,
-            mentionedEntries,
-            client,
-          );
-        } catch (secondReferenceError) {
-          console.error(
-            "Failed to process references even in new transaction:",
-            secondReferenceError,
-          );
-        }
-      }
-    }
+    // The description is the source of truth for what the entry links to.
+    await processAndSaveReferences(
+      id,
+      description,
+      mentionIdsFromHtml(description),
+      client,
+    );
 
     await client.query("COMMIT");
 
@@ -1152,10 +1123,6 @@ export async function applyApprovedSubmissionToDatabase(
       const ensuredTags = await ensureTagsExist(client, tagNamesArray);
       (entryToUpdate as ExiconEntry).tags = ensuredTags;
     }
-    if (changes.mentionedEntries !== undefined) {
-      entryToUpdate.mentionedEntries = changes.mentionedEntries;
-    }
-
     const { id, name, description, type } = entryToUpdate;
     const videoLink =
       type === "exicon"
@@ -1199,67 +1166,12 @@ export async function applyApprovedSubmissionToDatabase(
       }
     }
 
-    let mentionedEntryIds: string[] = [];
-    if (
-      entryToUpdate.mentionedEntries &&
-      entryToUpdate.mentionedEntries.length > 0
-    ) {
-      mentionedEntryIds = entryToUpdate.mentionedEntries;
-    } else {
-      const mentionRegex =
-        /@([A-Za-z0-9][A-Za-z0-9\s_.-]*[A-Za-z0-9])(?=\s|$|[,.!?;:])/g;
-      const mentionedNames = [
-        ...new Set(
-          Array.from(description.matchAll(mentionRegex)).map((match) =>
-            match[1].trim(),
-          ),
-        ),
-      ];
-
-      const resolvedReferencesPromises = mentionedNames.map(async (name) => {
-        const res = await client.query(
-          "SELECT id::text FROM entries WHERE LOWER(title) = LOWER($1)",
-          [name],
-        );
-        return res.rows.length > 0 ? res.rows[0].id : null;
-      });
-
-      const resolvedIds = (
-        await Promise.all(resolvedReferencesPromises)
-      ).filter(Boolean) as string[];
-      mentionedEntryIds = resolvedIds;
-    }
-
-    await client.query(
-      "UPDATE entries SET mentioned_entries = $1 WHERE id = $2",
-      [JSON.stringify(mentionedEntryIds), id],
+    await processAndSaveReferences(
+      id,
+      description,
+      mentionIdsFromHtml(description),
+      client,
     );
-
-    await client.query(
-      "DELETE FROM entry_references WHERE source_entry_id = $1",
-      [id],
-    );
-
-    const referencesToInsert = mentionedEntryIds.filter(
-      (targetId) => targetId !== id,
-    );
-
-    if (referencesToInsert.length > 0) {
-      const maxIdResult = await client.query(
-        "SELECT COALESCE(MAX(id), 0) as max_id FROM entry_references",
-      );
-      let currentMaxId = maxIdResult.rows[0].max_id;
-
-      const insertPromises = referencesToInsert.map((targetId, index) => {
-        const newId = currentMaxId + index + 1;
-        return client.query(
-          "INSERT INTO entry_references (id, source_entry_id, target_entry_id, context) VALUES ($1, $2, $3, $4)",
-          [newId, id, targetId, ""],
-        );
-      });
-
-      await Promise.all(insertPromises);
-    }
 
     await client.query("COMMIT");
 
