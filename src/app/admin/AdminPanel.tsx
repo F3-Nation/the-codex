@@ -607,11 +607,28 @@ export default function AdminPanel() {
     });
   };
 
+  const showAlreadyHandled = async (submissionId: number) => {
+    toast({
+      title: "Already Handled",
+      description: `Submission ID "${submissionId}" was already approved or rejected, so nothing changed.`,
+      variant: "destructive",
+    });
+    setIsSubmissionDetailOpen(false);
+    setIsRejectDialogOpen(false);
+    setSubmissionToReject(null);
+    setRejectionReason("");
+    await refetchAllData();
+  };
+
   const handleApproveSubmission = async (submissionId: number) => {
     const submission = userSubmissions.find((s) => s.id === submissionId);
     if (submission) {
       try {
-        await applyApprovedSubmissionToDatabase(submission);
+        const applied = await applyApprovedSubmissionToDatabase(submission);
+        if (!applied.ok) {
+          await showAlreadyHandled(submissionId);
+          return;
+        }
         await updateSubmissionStatusInDatabase(
           submissionId,
           "approved",
@@ -656,12 +673,16 @@ export default function AdminPanel() {
     const submission = userSubmissions.find((s) => s.id === submissionToReject);
     if (submission) {
       try {
-        await updateSubmissionStatusInDatabase(
+        const rejected = await updateSubmissionStatusInDatabase(
           submissionToReject,
           "rejected",
           submission,
           rejectionReason.trim(),
         );
+        if (!rejected.ok) {
+          await showAlreadyHandled(submissionToReject);
+          return;
+        }
         toast({
           title: "Submission Rejected",
           description: `Submission ID "${submissionToReject}" has been rejected.`,

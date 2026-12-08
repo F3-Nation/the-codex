@@ -16,9 +16,12 @@ import {
   getEntryByIdFromDatabase as apiGetEntryByIdFromDatabase,
 } from "@/lib/api";
 import { requireAdmin } from "@/lib/adminSession";
+import {
+  SubmissionAlreadyHandledError,
+  type SubmissionResult,
+} from "@/lib/submissionResult";
 import type {
   AnyEntry,
-  EntryWithReferences,
   ExiconEntry,
   NewEntrySuggestionData,
   Tag,
@@ -216,25 +219,39 @@ export async function updateSubmissionStatusInDatabase(
   status: "pending" | "approved" | "rejected",
   submission?: UserSubmissionBase<any>,
   rejectionReason?: string,
-): Promise<void> {
+): Promise<SubmissionResult> {
   await requireAdmin();
-  await apiUpdateSubmissionStatusInDatabase(id, status, rejectionReason);
+  try {
+    await apiUpdateSubmissionStatusInDatabase(id, status, rejectionReason);
+  } catch (error) {
+    if (error instanceof SubmissionAlreadyHandledError) {
+      return { ok: false, handled: true };
+    }
+    throw error;
+  }
 
   // Send email notification if submission data is provided and status is approved/rejected
   if (submission && (status === "approved" || status === "rejected")) {
     await sendStatusUpdateNotification(submission, status, rejectionReason);
-  } else {
   }
+  return { ok: true };
 }
 
 export async function applyApprovedSubmissionToDatabase(
   submission: UserSubmissionBase<any>,
-): Promise<EntryWithReferences> {
+): Promise<SubmissionResult> {
   await requireAdmin();
-  const result = await apiApplyApprovedSubmissionToDatabase(submission);
+  try {
+    await apiApplyApprovedSubmissionToDatabase(submission);
+  } catch (error) {
+    if (error instanceof SubmissionAlreadyHandledError) {
+      return { ok: false, handled: true };
+    }
+    throw error;
+  }
 
-  // Note: Email notification is handled by updateSubmissionStatusInDatabase when called after this function
-  return result;
+  // The email is sent by updateSubmissionStatusInDatabase, called after this.
+  return { ok: true };
 }
 
 export async function fetchEntryById(
