@@ -1,6 +1,12 @@
 "use server";
 
 import { AuthClient, type AuthClientConfig } from "f3-nation-auth-sdk";
+import {
+  currentAdminEmail,
+  endAdminSession,
+  startAdminSession,
+} from "@/lib/adminSession";
+import { isAdminEmail } from "@/lib/api";
 
 interface OauthClient {
   CLIENT_ID: string;
@@ -8,9 +14,9 @@ interface OauthClient {
   AUTH_SERVER_URL: string;
 }
 
-interface TokenExchangeParams {
-  code: string;
-}
+export type AdminSignInResult =
+  | { ok: true; user: { sub: string; name?: string; email: string } }
+  | { ok: false; error: string };
 
 // Create AuthClient configuration from environment variables
 // This client only knows about itself - no other client secrets needed
@@ -30,11 +36,7 @@ export async function getOAuthConfig(): Promise<OauthClient> {
   return authClient.getOAuthConfig();
 }
 
-export async function exchangeCodeForToken(params: TokenExchangeParams) {
-  return authClient.exchangeCodeForToken(params);
-}
-
-export async function getUserInfo(accessToken: string) {
+async function getUserInfo(accessToken: string) {
   const authServerUrl = authConfig.client.AUTH_SERVER_URL;
   if (!authServerUrl) {
     throw new Error("Auth server URL is not configured");
@@ -64,4 +66,40 @@ export async function getUserInfo(accessToken: string) {
   }
 
   return response.json();
+}
+
+// The email comes from the auth server for the code being exchanged, never
+// from the browser.
+export async function signInAdmin(code: string): Promise<AdminSignInResult> {
+  const tokenData = await authClient.exchangeCodeForToken({ code });
+  const user = await getUserInfo(tokenData.access_token as string);
+
+  if (!user?.email) {
+    return {
+      ok: false,
+      error:
+        "Unable to determine the authenticated email address. Please log in again.",
+    };
+  }
+  if (!(await isAdminEmail(user.email))) {
+    return {
+      ok: false,
+      error:
+        "You do not have admin access. Please contact the Codex team if you believe this is a mistake.",
+    };
+  }
+
+  await startAdminSession(user.email);
+  return {
+    ok: true,
+    user: { sub: user.sub, name: user.name, email: user.email },
+  };
+}
+
+export async function getSignedInAdminEmail(): Promise<string | null> {
+  return currentAdminEmail();
+}
+
+export async function signOutAdmin(): Promise<void> {
+  await endAdminSession();
 }

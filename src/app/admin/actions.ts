@@ -14,8 +14,8 @@ import {
   updateSubmissionStatusInDatabase as apiUpdateSubmissionStatusInDatabase,
   applyApprovedSubmissionToDatabase as apiApplyApprovedSubmissionToDatabase,
   getEntryByIdFromDatabase as apiGetEntryByIdFromDatabase,
-  isAdminEmail as apiIsAdminEmail,
 } from "@/lib/api";
+import { requireAdmin } from "@/lib/adminSession";
 import type {
   AnyEntry,
   EntryWithReferences,
@@ -133,16 +133,14 @@ async function sendStatusUpdateNotification(
 }
 
 export async function fetchAllEntries(): Promise<AnyEntry[]> {
+  await requireAdmin();
   return apiFetchAllEntries();
-}
-
-export async function verifyAdminEmail(email: string): Promise<boolean> {
-  return apiIsAdminEmail(email);
 }
 
 export async function createEntryInDatabase(
   entry: Omit<AnyEntry, "id" | "linkedDescriptionHtml"> & { id?: string },
 ): Promise<AnyEntry> {
+  await requireAdmin();
   const aliasesAsStrings: string[] = (entry.aliases || []).map((alias) =>
     typeof alias === "string" ? alias : alias.name,
   );
@@ -172,20 +170,24 @@ export async function createEntryInDatabase(
 export async function updateEntryInDatabase(
   entry: AnyEntry,
 ): Promise<AnyEntry> {
+  await requireAdmin();
   return apiUpdateEntryInDatabase(entry);
 }
 
 export async function deleteEntryFromDatabase(
   id: string | number,
 ): Promise<void> {
+  await requireAdmin();
   return apiDeleteEntryFromDatabase(id);
 }
 
 export async function fetchTagsFromDatabase(): Promise<Tag[]> {
+  await requireAdmin();
   return apiFetchTagsFromDatabase();
 }
 
 export async function createTagInDatabase(name: string): Promise<Tag> {
+  await requireAdmin();
   return apiCreateTagInDatabase(name);
 }
 
@@ -193,16 +195,19 @@ export async function updateTagInDatabase(
   id: string,
   name: string,
 ): Promise<Tag> {
+  await requireAdmin();
   return apiUpdateTagInDatabase(id, name);
 }
 
 export async function deleteTagFromDatabase(id: string): Promise<void> {
+  await requireAdmin();
   return apiDeleteTagFromDatabase(id);
 }
 
 export async function fetchPendingSubmissionsFromDatabase(): Promise<
   UserSubmissionBase<any>[]
 > {
+  await requireAdmin();
   return apiFetchPendingSubmissionsFromDatabase();
 }
 
@@ -212,6 +217,7 @@ export async function updateSubmissionStatusInDatabase(
   submission?: UserSubmissionBase<any>,
   rejectionReason?: string,
 ): Promise<void> {
+  await requireAdmin();
   await apiUpdateSubmissionStatusInDatabase(id, status, rejectionReason);
 
   // Send email notification if submission data is provided and status is approved/rejected
@@ -224,6 +230,7 @@ export async function updateSubmissionStatusInDatabase(
 export async function applyApprovedSubmissionToDatabase(
   submission: UserSubmissionBase<any>,
 ): Promise<EntryWithReferences> {
+  await requireAdmin();
   const result = await apiApplyApprovedSubmissionToDatabase(submission);
 
   // Note: Email notification is handled by updateSubmissionStatusInDatabase when called after this function
@@ -233,5 +240,6 @@ export async function applyApprovedSubmissionToDatabase(
 export async function fetchEntryById(
   id: string | number,
 ): Promise<AnyEntry | null> {
+  await requireAdmin();
   return apiGetEntryByIdFromDatabase(String(id));
 }

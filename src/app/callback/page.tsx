@@ -1,7 +1,7 @@
 "use client";
 import { useEffect, useState, Suspense } from "react";
 import { useRouter, useSearchParams } from "next/navigation";
-import { getOAuthConfig, exchangeCodeForToken, getUserInfo } from "@/lib/auth";
+import { getOAuthConfig, signInAdmin } from "@/lib/auth";
 
 interface OAuthConfig {
   CLIENT_ID: string;
@@ -113,24 +113,14 @@ function CallbackContent() {
           }
         }
 
-        // Exchange authorization code for access token using server action
-        const tokenData = await exchangeCodeForToken({
-          code,
-        });
-        const accessToken = tokenData.access_token as string;
-
-        // Get user info using access token (run server-side to avoid CORS issues)
-        const userData = await getUserInfo(accessToken);
-
-        // Store user data and tokens in localStorage (in production, use secure storage)
-        localStorage.setItem("user_info", JSON.stringify(userData));
-        localStorage.setItem("access_token", accessToken);
-        if (tokenData.refresh_token) {
-          localStorage.setItem(
-            "refresh_token",
-            tokenData.refresh_token as string,
-          );
+        // The server exchanges the code, checks the admin list and sets the
+        // session cookie; no tokens reach the browser.
+        const result = await signInAdmin(code);
+        if (!result.ok) {
+          setError(result.error);
+          return;
         }
+        localStorage.setItem("user_info", JSON.stringify(result.user));
 
         // Clean up OAuth state
         localStorage.removeItem("oauth_state");
