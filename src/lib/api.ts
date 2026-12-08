@@ -1,5 +1,6 @@
 // src/lib/api.ts
 import "server-only";
+import { SubmissionAlreadyHandledError } from "@/lib/submissionResult";
 import { linkedEntryIds } from "@/lib/mentions";
 import type {
   AnyEntry,
@@ -1036,8 +1037,10 @@ function assertExactlyOneSubmissionUpdated(
   rowCount: number | null,
   id: number,
 ): void {
+  // Every status update filters on the current status, so no match means the
+  // submission was already handled (or does not exist).
   if (rowCount === 0) {
-    throw new Error(`Submission with ID ${id} not found.`);
+    throw new SubmissionAlreadyHandledError(id);
   }
   if (rowCount !== 1) {
     throw new Error(
@@ -1051,17 +1054,21 @@ export const updateSubmissionStatusInDatabase = async (
   status: "pending" | "approved" | "rejected",
   rejectionReason?: string,
 ): Promise<void> => {
+  // Approval is confirmed again after it is applied; nothing else may change a
+  // submission that is no longer pending.
+  const from =
+    status === "approved" ? "('pending', 'approved')" : "('pending')";
   const client = await getClient();
   try {
     // If status is rejected, update with rejection reason; otherwise just update status
     const res =
       status === "rejected" && rejectionReason
         ? await client.query(
-            "UPDATE user_submissions SET status = $1, rejection_reason = $2, updated_at = NOW() WHERE id = $3",
+            `UPDATE user_submissions SET status = $1, rejection_reason = $2, updated_at = NOW() WHERE id = $3 AND status IN ${from}`,
             [status, rejectionReason, id],
           )
         : await client.query(
-            "UPDATE user_submissions SET status = $1, updated_at = NOW() WHERE id = $2",
+            `UPDATE user_submissions SET status = $1, updated_at = NOW() WHERE id = $2 AND status IN ${from}`,
             [status, id],
           );
 
@@ -1077,6 +1084,19 @@ export const updateSubmissionStatusInDatabase = async (
   }
 };
 
+// Marks the submission approved before any entry is touched. The row stays
+// locked until the transaction ends, so a second approval waits and then fails.
+async function claimPendingSubmission(
+  client: PoolClient,
+  id: number,
+): Promise<void> {
+  const res = await client.query(
+    "UPDATE user_submissions SET status = 'approved', updated_at = NOW() WHERE id = $1 AND status = 'pending'",
+    [id],
+  );
+  assertExactlyOneSubmissionUpdated(res.rowCount, id);
+}
+
 export async function applyApprovedSubmissionToDatabase(
   submission: UserSubmissionBase<any>,
 ): Promise<EntryWithReferences> {
@@ -1084,28 +1104,26 @@ export async function applyApprovedSubmissionToDatabase(
     const newEntryData = submission.data as NewEntrySuggestionData & {
       mentionedEntries?: string[];
     };
-    let client;
+    const client = await getClient();
     try {
-      client = await getClient();
+      await client.query("BEGIN");
+      await claimPendingSubmission(client, submission.id);
       const createdEntry = await createEntryInDatabase(newEntryData);
-
-      const res = await client.query(
-        "UPDATE user_submissions SET status = $1, updated_at = NOW() WHERE id = $2",
-        ["approved", submission.id],
-      );
-      assertExactlyOneSubmissionUpdated(res.rowCount, submission.id);
+      await client.query("COMMIT");
       return createdEntry;
     } catch (error) {
+      await client.query("ROLLBACK");
       console.error("Error creating entry from new submission:", error);
       throw error;
     } finally {
-      if (client) client.release();
+      client.release();
     }
   }
 
   const client = await getClient();
   try {
     await client.query("BEGIN");
+    await claimPendingSubmission(client, submission.id);
 
     const editEntryData = submission.data as EditEntrySuggestionData;
     const currentEntry = await getEntryByIdFromDatabase(editEntryData.entryId);
@@ -1242,12 +1260,6 @@ export async function applyApprovedSubmissionToDatabase(
 
       await Promise.all(insertPromises);
     }
-
-    const statusRes = await client.query(
-      "UPDATE user_submissions SET status = $1, updated_at = NOW() WHERE id = $2",
-      ["approved", submission.id],
-    );
-    assertExactlyOneSubmissionUpdated(statusRes.rowCount, submission.id);
 
     await client.query("COMMIT");
 
