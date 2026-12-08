@@ -1,5 +1,6 @@
 // src/lib/api.ts
 import "server-only";
+import { linkedEntryIds } from "@/lib/mentions";
 import type {
   AnyEntry,
   ExiconEntry,
@@ -414,9 +415,7 @@ export const fetchAllEntries = async (
     // Collect all unique mentioned entry IDs across all entries
     const allMentionedIds = new Set<string>();
     transformedEntries.forEach((entry) => {
-      if (entry.mentionedEntries && entry.mentionedEntries.length > 0) {
-        entry.mentionedEntries.forEach((id) => allMentionedIds.add(id));
-      }
+      linkedEntryIds(entry).forEach((id) => allMentionedIds.add(id));
     });
 
     // Fetch all mentioned entries in a single bulk query
@@ -448,10 +447,11 @@ export const fetchAllEntries = async (
 
     // Assign resolved mentions to each entry
     const entriesWithResolvedMentions = transformedEntries.map((entry) => {
-      if (entry.mentionedEntries && entry.mentionedEntries.length > 0) {
+      const linkedIds = linkedEntryIds(entry);
+      if (linkedIds.length > 0) {
         const resolvedMentionsData: Record<string, AnyEntry> = {};
 
-        entry.mentionedEntries.forEach((mentionedId) => {
+        linkedIds.forEach((mentionedId) => {
           const mentionedEntry = mentionedEntriesMap.get(mentionedId);
           if (mentionedEntry) {
             resolvedMentionsData[mentionedEntry.id] = mentionedEntry;
@@ -555,7 +555,8 @@ export const getEntryByIdFromDatabase = async (
 
     const entry = transformDbRowToEntry(res.rows[0]);
 
-    if (entry.mentionedEntries && entry.mentionedEntries.length > 0) {
+    const linkedIds = linkedEntryIds(entry);
+    if (linkedIds.length > 0) {
       const mentionedEntriesRes = await client.query(
         `SELECT id, title, definition, type, aliases, video_link,
          COALESCE(
@@ -570,7 +571,7 @@ export const getEntryByIdFromDatabase = async (
            '[]'::json
          ) AS tags
          FROM entries WHERE id = ANY($1::text[])`,
-        [entry.mentionedEntries],
+        [linkedIds],
       );
 
       const resolvedMentionsData: Record<string, AnyEntry> = {};
