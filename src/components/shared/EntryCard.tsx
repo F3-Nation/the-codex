@@ -25,9 +25,16 @@ import {
   HoverCardContent,
   HoverCardTrigger,
 } from "@/components/ui/hover-card";
-import { Pencil, Copy, ExternalLink, XCircle } from "lucide-react";
+import {
+  Pencil,
+  Copy,
+  ExternalLink,
+  XCircle,
+  ChevronLeft,
+  ChevronRight,
+} from "lucide-react";
 import Link from "next/link";
-import { useState, useMemo } from "react";
+import { useState, useMemo, useRef } from "react";
 import { SuggestionEditForm } from "@/components/submission/SuggestionEditForm";
 import { useToast } from "@/hooks/use-toast";
 import { getYouTubeEmbedUrl } from "@/lib/utils";
@@ -43,6 +50,9 @@ import { convertPlainTextToHtml } from "@/lib/textToHtml";
 import { CopyEntryButton } from "@/components/shared/CopyEntryButton";
 
 interface EntryCardProps {
+  /** The list the popup steps through, and this card's place in it. */
+  entries: AnyEntry[];
+  index: number;
   entry: AnyEntry & {
     mentionedEntries?: string[];
     resolvedMentionsData?: Record<
@@ -255,10 +265,45 @@ const renderDescriptionWithMentions = (
   return parts;
 };
 
-export function EntryCard({ entry }: EntryCardProps) {
+export function EntryCard({ entry, entries, index }: EntryCardProps) {
   const { toast } = useToast();
   const [isDetailModalOpen, setIsDetailModalOpen] = useState(false);
   const [isSuggestEditFormOpen, setIsSuggestEditFormOpen] = useState(false);
+  const [shownIndex, setShownIndex] = useState(index);
+  const dialogRef = useRef<HTMLDivElement>(null);
+
+  // The popup can move away from the card that opened it.
+  const shown: EntryCardProps["entry"] =
+    (isDetailModalOpen && entries[shownIndex]) || entry;
+  const position = isDetailModalOpen ? shownIndex : index;
+  const hasPrevious = position > 0;
+  const hasNext = position < entries.length - 1;
+
+  const handleOpenChange = (open: boolean) => {
+    if (open) setShownIndex(index);
+    setIsDetailModalOpen(open);
+  };
+
+  const step = (delta: -1 | 1) => {
+    if (delta === -1 ? !hasPrevious : !hasNext) return;
+    setShownIndex(position + delta);
+    // Keep arrow keys working if the focused element is replaced.
+    dialogRef.current?.focus();
+  };
+
+  const handleArrowKeys = (event: React.KeyboardEvent) => {
+    if (isSuggestEditFormOpen || event.defaultPrevented) return;
+    if (event.altKey || event.ctrlKey || event.metaKey || event.shiftKey)
+      return;
+    const target = event.target as HTMLElement;
+    if (target.closest("input, textarea, select, [contenteditable=true]")) {
+      return;
+    }
+    if (event.key === "ArrowLeft") step(-1);
+    else if (event.key === "ArrowRight") step(1);
+    else return;
+    event.preventDefault();
+  };
 
   const previewDescriptionContent = useMemo(() => {
     if (!entry.description) return "";
@@ -275,25 +320,25 @@ export function EntryCard({ entry }: EntryCardProps) {
   }, [entry.description]);
 
   const fullDescription = useMemo(() => {
-    if (!entry.description) return "";
+    if (!shown.description) return "";
     // Convert to HTML if plain text
-    if (!isHtmlContent(entry.description)) {
-      return convertPlainTextToHtml(entry.description, entry.references || []);
+    if (!isHtmlContent(shown.description)) {
+      return convertPlainTextToHtml(shown.description, shown.references || []);
     }
-    return entry.description;
-  }, [entry.description, entry.references]);
+    return shown.description;
+  }, [shown.description, shown.references]);
 
   const handleSuggestionSubmit = (suggestionData: any) => {
     toast({
       title: "Suggestion Submitted",
-      description: `Your suggestions for "${entry.name}" have been recorded. Thank you!`,
+      description: `Your suggestions for "${shown.name}" have been recorded. Thank you!`,
     });
     setIsSuggestEditFormOpen(false);
   };
 
   const handleCopyVideoLink = async () => {
-    if (entry.type === "exicon" && (entry as ExiconEntry).videoLink) {
-      const videoUrl = (entry as ExiconEntry).videoLink!;
+    if (shown.type === "exicon" && (shown as ExiconEntry).videoLink) {
+      const videoUrl = (shown as ExiconEntry).videoLink!;
       const result = await copyToClipboard(videoUrl);
 
       if (result.success) {
@@ -321,7 +366,7 @@ export function EntryCard({ entry }: EntryCardProps) {
   };
 
   const videoLink =
-    entry.type === "exicon" ? (entry as ExiconEntry).videoLink : undefined;
+    shown.type === "exicon" ? (shown as ExiconEntry).videoLink : undefined;
   const embedUrl = videoLink ? getYouTubeEmbedUrl(videoLink) : null;
 
   const CardComponent = (
@@ -384,21 +429,27 @@ export function EntryCard({ entry }: EntryCardProps) {
 
   return (
     <div className="relative">
-      <Dialog open={isDetailModalOpen} onOpenChange={setIsDetailModalOpen}>
+      <Dialog open={isDetailModalOpen} onOpenChange={handleOpenChange}>
         <DialogTrigger asChild>{CardComponent}</DialogTrigger>
 
         <DialogContent
-          className="sm:max-w-[725px] max-h-[90vh] flex flex-col"
-          onOpenAutoFocus={(e) => e.preventDefault()}
+          ref={dialogRef}
+          className="sm:max-w-[725px] max-h-[90vh] flex flex-col focus:outline-none"
+          onOpenAutoFocus={(e) => {
+            // Focus the popup itself, not its first link, so arrow keys work.
+            e.preventDefault();
+            dialogRef.current?.focus();
+          }}
+          onKeyDown={handleArrowKeys}
         >
           <DialogHeader className="flex-shrink-0">
             <DialogTitle className="text-2xl text-primary">
-              {entry.name}
+              {shown.name}
             </DialogTitle>
-            {entry.aliases && entry.aliases.length > 0 ? (
+            {shown.aliases && shown.aliases.length > 0 ? (
               <CardDescription className="text-sm italic mt-1">
                 Also known as:{" "}
-                {entry.aliases
+                {shown.aliases
                   .map((alias) =>
                     typeof alias === "string" ? alias : alias.name,
                   )
@@ -407,17 +458,21 @@ export function EntryCard({ entry }: EntryCardProps) {
             ) : null}
           </DialogHeader>
 
-          <div className="flex-grow overflow-y-auto space-y-4 pr-3 py-2">
+          {/* Keyed so scroll, video and links reset for each entry. */}
+          <div
+            key={shown.id}
+            className="flex-grow overflow-y-auto space-y-4 pr-3 py-2"
+          >
             <DialogDescription asChild>
               <div className="prose prose-base max-w-none text-foreground break-words leading-relaxed">
                 <RichTextDisplay
                   htmlContent={fullDescription}
-                  mentionedEntries={entry.resolvedMentionsData}
+                  mentionedEntries={shown.resolvedMentionsData}
                 />
               </div>
             </DialogDescription>
 
-            {entry.type === "exicon" && (
+            {shown.type === "exicon" && (
               <div className="space-y-3">
                 {embedUrl ? (
                   <>
@@ -426,7 +481,7 @@ export function EntryCard({ entry }: EntryCardProps) {
                         width="100%"
                         height="100%"
                         src={embedUrl}
-                        title={`YouTube video player for ${entry.name}`}
+                        title={`YouTube video player for ${shown.name}`}
                         frameBorder="0"
                         allow="accelerometer; autoplay; clipboard-write; encrypted-media; gyroscope; picture-in-picture; web-share"
                         allowFullScreen
@@ -461,13 +516,13 @@ export function EntryCard({ entry }: EntryCardProps) {
               </div>
             )}
 
-            {entry.type === "exicon" && (
+            {shown.type === "exicon" && (
               <div className="pt-2">
                 <h4 className="text-md font-semibold mb-2">Tags:</h4>
-                {(entry as ExiconEntry).tags &&
-                (entry as ExiconEntry).tags.length > 0 ? (
+                {(shown as ExiconEntry).tags &&
+                (shown as ExiconEntry).tags.length > 0 ? (
                   <div className="flex flex-wrap gap-2">
-                    {(entry as ExiconEntry).tags.map((tag) => (
+                    {(shown as ExiconEntry).tags.map((tag) => (
                       <Badge
                         key={tag.id}
                         variant="secondary"
@@ -487,8 +542,41 @@ export function EntryCard({ entry }: EntryCardProps) {
           </div>
 
           <div className="flex-shrink-0 pt-4 border-t flex flex-col sm:flex-row justify-end gap-2">
+            {entries.length > 1 && (
+              <div className="flex items-center justify-center gap-2 sm:mr-auto">
+                {/* aria-disabled, not disabled, so focus stays put at the ends. */}
+                <Button
+                  variant="outline"
+                  size="icon"
+                  onClick={() => step(-1)}
+                  aria-disabled={!hasPrevious}
+                  className="aria-disabled:opacity-50"
+                  aria-label="Previous entry"
+                  title="Previous entry (left arrow)"
+                >
+                  <ChevronLeft className="h-4 w-4" />
+                </Button>
+                <span
+                  className="text-sm text-muted-foreground tabular-nums"
+                  aria-live="polite"
+                >
+                  {position + 1} of {entries.length}
+                </span>
+                <Button
+                  variant="outline"
+                  size="icon"
+                  onClick={() => step(1)}
+                  aria-disabled={!hasNext}
+                  className="aria-disabled:opacity-50"
+                  aria-label="Next entry"
+                  title="Next entry (right arrow)"
+                >
+                  <ChevronRight className="h-4 w-4" />
+                </Button>
+              </div>
+            )}
             <CopyEntryButton
-              entry={entry}
+              entry={shown}
               variant="outline"
               size="default"
               showLabel={true}
@@ -505,10 +593,10 @@ export function EntryCard({ entry }: EntryCardProps) {
               </DialogTrigger>
               <DialogContent className="sm:max-w-[725px] max-h-[90vh] overflow-y-auto">
                 <DialogHeader>
-                  <DialogTitle>Suggest Edits for: {entry.name}</DialogTitle>
+                  <DialogTitle>Suggest Edits for: {shown.name}</DialogTitle>
                 </DialogHeader>
                 <SuggestionEditForm
-                  entryToSuggestEditFor={entry}
+                  entryToSuggestEditFor={shown}
                   onFormSubmit={handleSuggestionSubmit}
                   onClose={() => setIsSuggestEditFormOpen(false)}
                 />
