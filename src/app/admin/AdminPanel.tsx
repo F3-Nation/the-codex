@@ -34,6 +34,7 @@ import {
   XCircle,
   Eye,
   LogOut,
+  Users,
   Flame,
   Lock,
   Pencil,
@@ -786,9 +787,6 @@ export default function AdminPanel() {
           {userInfo && (
             <div className="flex items-center gap-4 mt-4 text-sm text-muted-foreground">
               <span>Welcome, {userInfo.name || userInfo.email || "User"}</span>
-              <Link href="/admin/admins" className="underline">
-                Manage admins
-              </Link>
               <Button
                 variant="ghost"
                 size="sm"
@@ -801,37 +799,44 @@ export default function AdminPanel() {
             </div>
           )}
         </div>
-        <Dialog
-          open={isEntryFormOpen}
-          onOpenChange={(isOpen) => {
-            setIsEntryFormOpen(isOpen);
-            if (!isOpen) {
-              setEditingEntry(undefined);
-            }
-          }}
-        >
-          <DialogTrigger asChild>
-            <Button onClick={handleAddNewEntry} className="w-full sm:w-auto">
-              <PlusCircle className="mr-2 h-5 w-5" /> Add New Entry
-            </Button>
-          </DialogTrigger>
-          <DialogContent className="sm:max-w-[625px] max-h-[90vh] overflow-y-auto">
-            <DialogHeader>
-              <DialogTitle>
-                {editingEntry?.id && editingEntry.id !== ""
-                  ? "Edit Entry"
-                  : "Create New Entry"}
-              </DialogTitle>
-            </DialogHeader>
-            <EntryForm
-              key={editingEntry ? editingEntry.id : "new-entry-form"}
-              entryToEdit={editingEntry}
-              onFormSubmit={handleEntryFormSubmit}
-              allTags={tags}
-              isSubmitting={isSubmitting}
-            />
-          </DialogContent>
-        </Dialog>
+        <div className="flex flex-col sm:flex-row gap-2 w-full sm:w-auto">
+          <Button asChild variant="outline" className="w-full sm:w-auto">
+            <Link href="/admin/admins">
+              <Users className="mr-2 h-5 w-5" /> Manage Admins
+            </Link>
+          </Button>
+          <Dialog
+            open={isEntryFormOpen}
+            onOpenChange={(isOpen) => {
+              setIsEntryFormOpen(isOpen);
+              if (!isOpen) {
+                setEditingEntry(undefined);
+              }
+            }}
+          >
+            <DialogTrigger asChild>
+              <Button onClick={handleAddNewEntry} className="w-full sm:w-auto">
+                <PlusCircle className="mr-2 h-5 w-5" /> Add New Entry
+              </Button>
+            </DialogTrigger>
+            <DialogContent className="sm:max-w-[625px] max-h-[90vh] overflow-y-auto">
+              <DialogHeader>
+                <DialogTitle>
+                  {editingEntry?.id && editingEntry.id !== ""
+                    ? "Edit Entry"
+                    : "Create New Entry"}
+                </DialogTitle>
+              </DialogHeader>
+              <EntryForm
+                key={editingEntry ? editingEntry.id : "new-entry-form"}
+                entryToEdit={editingEntry}
+                onFormSubmit={handleEntryFormSubmit}
+                allTags={tags}
+                isSubmitting={isSubmitting}
+              />
+            </DialogContent>
+          </Dialog>
+        </div>
       </div>
 
       <Card className="shadow-lg mb-8">

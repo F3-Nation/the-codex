@@ -17,10 +17,10 @@ export async function fetchAdmins(): Promise<{
 }
 
 export async function createAdmin(input: string): Promise<AdminChange> {
-  await requireAdmin();
+  const actor = await requireAdmin();
   const email = normalizeAdminEmail(input);
   if (!email) return { ok: false, error: "Enter a valid email address." };
-  return (await addAdmin(email)) === "added"
+  return (await addAdmin(email, actor)) === "added"
     ? { ok: true }
     : { ok: false, error: "That email is already an admin." };
 }
