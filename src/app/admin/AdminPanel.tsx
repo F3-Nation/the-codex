@@ -77,9 +77,12 @@ import {
   applyApprovedSubmissionToDatabase,
   fetchEntryById,
   fetchAllEntries,
-  verifyAdminEmail,
 } from "./actions";
-import { getOAuthConfig } from "@/lib/auth";
+import {
+  getOAuthConfig,
+  getSignedInAdminEmail,
+  signOutAdmin,
+} from "@/lib/auth";
 import { TiptapEditor } from "@/components/shared/TiptapEditor";
 import { searchEntriesByName } from "@/app/submit/actions";
 import { RichTextDisplay } from "@/components/shared/RichTextDisplay";
@@ -179,7 +182,8 @@ export default function AdminPanel() {
     window.location.href = `${oauthConfig.AUTH_SERVER_URL}/api/oauth/authorize?response_type=code&client_id=${oauthConfig.CLIENT_ID}&redirect_uri=${encodeURIComponent(oauthConfig.REDIRECT_URI)}&scope=openid%20profile%20email&state=${encodeURIComponent(state)}`;
   };
 
-  const handleLogout = useCallback(() => {
+  const handleLogout = useCallback(async () => {
+    await signOutAdmin();
     // Clear all stored auth data
     localStorage.removeItem("user_info");
     localStorage.removeItem("access_token");
@@ -199,46 +203,24 @@ export default function AdminPanel() {
         const config = await getOAuthConfig();
         setOauthConfig(config);
 
-        // Check for stored user info
-        const storedUserInfo = localStorage.getItem("user_info");
-        if (storedUserInfo) {
+        // Tokens from earlier sign-ins are no longer used.
+        localStorage.removeItem("access_token");
+        localStorage.removeItem("refresh_token");
+
+        // The session cookie decides access; user_info is only for display.
+        const email = await getSignedInAdminEmail();
+        if (email) {
+          let stored: Partial<UserInfo> = {};
           try {
-            const parsedUserInfo: UserInfo = JSON.parse(storedUserInfo);
-            if (parsedUserInfo?.email) {
-              try {
-                const hasAccess = await verifyAdminEmail(parsedUserInfo.email);
-                if (hasAccess) {
-                  setUserInfo(parsedUserInfo);
-                  setIsAuthenticated(true);
-                  setError(null);
-                } else {
-                  handleLogout();
-                  setError(
-                    "You do not have admin access. Please contact the Codex team if you believe this is a mistake.",
-                  );
-                }
-              } catch (verificationError) {
-                console.error(
-                  "Failed to verify admin access:",
-                  verificationError,
-                );
-                setIsAuthenticated(false);
-                setError(
-                  "Failed to verify admin access. Please try again later.",
-                );
-              }
-            } else {
-              handleLogout();
-              setError(
-                "Unable to determine the authenticated email address. Please log in again.",
-              );
-            }
+            stored = JSON.parse(localStorage.getItem("user_info") || "{}");
           } catch (parseError) {
             console.error("Failed to parse stored user info:", parseError);
-            localStorage.removeItem("user_info");
-            localStorage.removeItem("access_token");
-            localStorage.removeItem("refresh_token");
           }
+          setUserInfo({ ...stored, sub: stored.sub ?? "", email });
+          setIsAuthenticated(true);
+          setError(null);
+        } else {
+          localStorage.removeItem("user_info");
         }
       } catch (err) {
         setError("Failed to load OAuth configuration");
@@ -248,6 +230,13 @@ export default function AdminPanel() {
     };
 
     initializeApp();
+  }, []);
+
+  // A failed action may mean the session ended or admin access was removed.
+  const signOutIfSessionEnded = useCallback(async () => {
+    if (await getSignedInAdminEmail()) return;
+    await handleLogout();
+    setError("Your admin session has ended. Please log in again.");
   }, [handleLogout]);
 
   const refetchAllData = useCallback(async () => {
@@ -266,6 +255,7 @@ export default function AdminPanel() {
       setTags(fetchedTags.sort((a, b) => a.name.localeCompare(b.name)));
       setUserSubmissions(pendingSubmissions);
     } catch (error) {
+      await signOutIfSessionEnded();
       toast({
         title: "Error Fetching Data",
         description: "Could not load necessary data from the database.",
@@ -275,7 +265,7 @@ export default function AdminPanel() {
       setIsLoadingEntries(false);
       setCurrentPage(1);
     }
-  }, [toast]);
+  }, [toast, signOutIfSessionEnded]);
 
   useEffect(() => {
     if (isAuthenticated) {
@@ -326,6 +316,7 @@ export default function AdminPanel() {
         });
         await refetchAllData();
       } catch (error) {
+        await signOutIfSessionEnded();
         toast({
           title: "Delete Failed",
           description: `Could not delete entry "${entry.name}".`,
@@ -369,6 +360,7 @@ export default function AdminPanel() {
       setIsEntryFormOpen(false);
       setEditingEntry(undefined);
     } catch (error) {
+      await signOutIfSessionEnded();
       const action =
         editingEntry?.id && editingEntry.id !== "" ? "Updating" : "Creating";
 
@@ -422,6 +414,7 @@ export default function AdminPanel() {
       setEditingTag(undefined);
       setIsTagFormOpen(false);
     } catch (error) {
+      await signOutIfSessionEnded();
       const action = editingTag ? "Update" : "Add";
 
       toast({
@@ -443,6 +436,7 @@ export default function AdminPanel() {
         await refetchAllData();
         toast({ title: "Tag Deleted" });
       } catch (error) {
+        await signOutIfSessionEnded();
         toast({
           title: "Delete Failed",
           description: "Could not delete tag.",
@@ -495,6 +489,7 @@ export default function AdminPanel() {
             resolved[entryId] = entry;
           }
         } catch (error) {
+          await signOutIfSessionEnded();
           console.error(`Error loading mentioned entry ${entryId}:`, error);
         }
       }
@@ -560,6 +555,7 @@ export default function AdminPanel() {
         );
         setOriginalEntryForEditView(originalEntry);
       } catch (error) {
+        await signOutIfSessionEnded();
         toast({
           title: "Error",
           description: "Could not load original entry details.",
@@ -629,6 +625,7 @@ export default function AdminPanel() {
         if (viewingSubmission?.id === submissionId)
           setIsSubmissionDetailOpen(false);
       } catch (error) {
+        await signOutIfSessionEnded();
         toast({
           title: "Approval Failed",
           description: `Could not approve submission ID "${submissionId}". Details: ${(error as Error).message}`,
@@ -677,6 +674,7 @@ export default function AdminPanel() {
         setSubmissionToReject(null);
         setRejectionReason("");
       } catch (error) {
+        await signOutIfSessionEnded();
         toast({
           title: "Reject Failed",
           description: `Could not reject submission ID "${submissionToReject}".`,
