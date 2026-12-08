@@ -11,6 +11,7 @@ import type { AnyEntry, ReferencedEntry } from "@/lib/types";
 import { cn } from "@/lib/utils";
 import Link from "next/link";
 import { getEntryBaseUrl } from "@/lib/route-utils";
+import { mentionEntryType } from "@/lib/mentions";
 
 interface RichTextDisplayProps {
   htmlContent: string;
@@ -92,8 +93,7 @@ export function RichTextDisplay({
         span.textContent?.replace(/^@/, "") ||
         "";
       const entry = entryId ? mentionedEntries[entryId] : undefined;
-      const entryType =
-        entry?.type || span.getAttribute("data-type") || "exicon";
+      const entryType = mentionEntryType(entry?.type, entryId || "");
       const entryDescription =
         entry?.description || span.getAttribute("data-entry-description") || "";
 
@@ -109,9 +109,9 @@ export function RichTextDisplay({
         });
 
         // Create a link element with correct route format
-        const baseUrl = getEntryBaseUrl(entryType as "exicon" | "lexicon");
+        const baseUrl = getEntryBaseUrl(entryType);
         const link = document.createElement("a");
-        link.href = `/${baseUrl}?entryId=${entryId}`;
+        link.href = `/${baseUrl}?entryId=${encodeURIComponent(entryId)}`;
         link.className =
           "mention-link inline text-blue-600 hover:underline cursor-pointer hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-950 px-0.5 rounded no-underline";
         link.textContent = `@${displayName}`;
@@ -135,7 +135,10 @@ export function RichTextDisplay({
 
     let node;
     while ((node = walker.nextNode())) {
-      textNodes.push(node);
+      // Text inside a link built above must not be linked a second time.
+      if (!node.parentElement?.closest("[data-mention-id]")) {
+        textNodes.push(node);
+      }
     }
 
     // Regex to match @mentions
@@ -187,7 +190,7 @@ export function RichTextDisplay({
             entry.type as "exicon" | "lexicon",
           );
           const link = document.createElement("a");
-          link.href = `/${entryBaseUrl}?entryId=${entry.id}`;
+          link.href = `/${entryBaseUrl}?entryId=${encodeURIComponent(entry.id)}`;
           link.className =
             "mention-link inline text-blue-600 hover:underline cursor-pointer hover:bg-blue-50 dark:text-blue-400 dark:hover:bg-blue-950 px-0.5 rounded no-underline";
           link.textContent = mentionText;
@@ -314,7 +317,7 @@ export function RichTextDisplay({
           description: mention.description,
           type: mention.type,
         };
-        const entryUrl = `/${getEntryBaseUrl(entry.type as "exicon" | "lexicon")}?entryId=${entry.id}`;
+        const entryUrl = `/${getEntryBaseUrl(mentionEntryType(entry.type, entry.id))}?entryId=${encodeURIComponent(entry.id)}`;
 
         parts.push(
           <HoverCard key={`mention-${index}`}>
