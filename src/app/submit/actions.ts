@@ -15,6 +15,10 @@ import type {
 import { getClient } from "@/lib/db";
 import { transformDbRowToEntry } from "@/lib/api";
 import sgMail from "@sendgrid/mail";
+import { createRateLimiter } from "@/lib/rateLimit";
+import { receivedEmails } from "@/lib/submissionEmails";
+import { checkSubmission, MAX_ENTRY_NAME } from "@/lib/submissionRules";
+import type { SubmitResult } from "@/lib/submissionResult";
 
 if (process.env.SENDGRID_API_KEY) {
   sgMail.setApiKey(process.env.SENDGRID_API_KEY);
@@ -47,40 +51,15 @@ async function sendSubmissionNotification(
       ? (submissionData as EditEntrySuggestionData).entryName
       : (submissionData as NewEntrySuggestionData).name;
 
-    // Email to submitter
-    const submitterMsg = {
-      to: submitterEmail,
-      from: process.env.FROM_EMAIL!,
-      subject: `Submission Received: ${entryName}`,
-      html: `
-        <h2>Thank you for your submission!</h2>
-        <p>Hi ${submitterName},</p>
-        <p>We've received your ${isEdit ? "edit suggestion" : "new entry suggestion"} for "<strong>${entryName}</strong>".</p>
-        <p>Our team will review it and get back to you soon.</p>
-        <br>
-        <p>Thanks for contributing to the F3 community!</p>
-      `,
-    };
-
-    await sgMail.send(submitterMsg);
-
-    // Send admin notification to the same email address as FROM_EMAIL (support@f3nation.com)
-    const adminMsg = {
-      to: process.env.FROM_EMAIL!, // Admin receives at support@f3nation.com
-      from: process.env.FROM_EMAIL!,
-      subject: `New ${isEdit ? "Edit" : "Entry"} Submission: ${entryName}`,
-      html: `
-        <h2>New Submission Received</h2>
-        <p><strong>Type:</strong> ${isEdit ? "Edit Suggestion" : "New Entry"}</p>
-        <p><strong>Entry:</strong> ${entryName}</p>
-        <p><strong>Submitter:</strong> ${submitterName} (${submitterEmail})</p>
-        <p><strong>Description:</strong> ${isEdit ? "Edit to existing entry" : (submissionData as NewEntrySuggestionData).description?.substring(0, 200) + "..."}</p>
-        <br>
-        <p>Please review this submission in the admin panel.</p>
-      `,
-    };
-
-    await sgMail.send(adminMsg);
+    for (const message of receivedEmails(process.env.FROM_EMAIL!, {
+      isEdit,
+      entryName,
+      submitterName,
+      submitterEmail,
+      description: (submissionData as NewEntrySuggestionData).description,
+    })) {
+      await sgMail.send(message);
+    }
   } catch (error) {
     console.error("Error sending email notification:", error);
     console.error("Email error details:", {
@@ -204,42 +183,78 @@ export async function searchEntriesByName(
   }
 }
 
+// Per server instance; see createRateLimiter. There is no per-sender limit
+// because the caller's real address can't be told apart from proxy hops here.
+const HOUR = 60 * 60 * 1000;
+const perRecipient = createRateLimiter(5, HOUR);
+const overall = createRateLimiter(100, HOUR);
+
+function withinLimits(email: string): boolean {
+  return perRecipient(email.trim().toLowerCase()) && overall("all");
+}
+
+async function acceptSubmission(
+  type: "new" | "edit",
+  submission: NewUserSubmission<
+    NewEntrySuggestionData | EditEntrySuggestionData
+  >,
+  entryName: unknown,
+): Promise<SubmitResult> {
+  const { submitterName, submitterEmail, data } = submission;
+  const error = checkSubmission({
+    submitterName,
+    submitterEmail,
+    entryName,
+    data,
+  });
+  if (error) return { ok: false, error };
+  if (!withinLimits(submitterEmail)) {
+    return {
+      ok: false,
+      error: "Too many submissions just now. Please try again in an hour.",
+    };
+  }
+
+  await createSubmissionInDatabase({ ...submission, submissionType: type });
+
+  // Send email notification after successful submission
+  await sendSubmissionNotification(type, data, submitterEmail, submitterName);
+  return { ok: true };
+}
+
 /**
  * Submits a new entry suggestion to the database.
  * @param submission The new user submission data.
- * @returns A promise that resolves when the submission is created.
  */
 export async function submitNewEntrySuggestion(
   submission: NewUserSubmission<NewEntrySuggestionData>,
-): Promise<void> {
-  await createSubmissionInDatabase(submission);
-
-  // Send email notification after successful submission
-  await sendSubmissionNotification(
-    "new",
-    submission.data,
-    submission.submitterEmail,
-    submission.submitterName,
-  );
+): Promise<SubmitResult> {
+  return acceptSubmission("new", submission, submission.data?.name);
 }
 
 /**
  * Submits an edit suggestion for an existing entry to the database.
  * @param submission The edit user submission data.
- * @returns A promise that resolves when the submission is created.
  */
 export async function submitEditEntrySuggestion(
   submission: NewUserSubmission<EditEntrySuggestionData>,
-): Promise<void> {
-  await createSubmissionInDatabase(submission);
+): Promise<SubmitResult> {
+  // The emailed name comes from the database, never from the caller.
+  const entry = await getEntryByIdFromDatabase(
+    String(submission.data?.entryId),
+  );
+  if (!entry) return { ok: false, error: "That entry no longer exists." };
 
-  // Send email notification after successful submission
+  const newName = submission.data.changes?.name;
+  if (newName !== undefined && String(newName).length > MAX_ENTRY_NAME) {
+    return { ok: false, error: "Please shorten the new entry name." };
+  }
 
-  await sendSubmissionNotification(
+  return acceptSubmission(
     "edit",
-    submission.data,
-    submission.submitterEmail,
-    submission.submitterName,
+    { ...submission, data: { ...submission.data, entryName: entry.name } },
+    // Existing names are trusted, so only their length and presence matter.
+    "existing entry",
   );
 }
 

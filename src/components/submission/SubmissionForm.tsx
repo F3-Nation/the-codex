@@ -124,7 +124,15 @@ export function SubmissionFormContent() {
     };
 
     try {
-      await submitNewEntrySuggestion(submissionPayload);
+      const result = await submitNewEntrySuggestion(submissionPayload);
+      if (!result.ok) {
+        toast({
+          title: "Submission Failed",
+          description: result.error,
+          variant: "destructive",
+        });
+        return;
+      }
       toast({
         title: "Submission Received",
         description: `Thank you, ${submitterName || "Anonymous"}! Your submission for "${name}" has been sent for review.`,

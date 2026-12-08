@@ -8,3 +8,5 @@ export class SubmissionAlreadyHandledError extends Error {
 
 // Returned rather than thrown, since thrown messages are hidden in production.
 export type SubmissionResult = { ok: true } | { ok: false; handled: true };
+
+export type SubmitResult = { ok: true } | { ok: false; error: string };
