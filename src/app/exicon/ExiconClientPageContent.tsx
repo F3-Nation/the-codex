@@ -7,7 +7,7 @@ import { Button } from "@/components/ui/button";
 import { Download, Dumbbell, PencilLine } from "lucide-react";
 import { EntryGrid } from "@/components/shared/EntryGrid";
 import type { ExiconEntry, Tag, FilterLogic, AnyEntry } from "@/lib/types";
-import { exportToCSV } from "@/lib/utils";
+import { exportToCSV } from "@/lib/csv";
 import { TagFilter } from "@/components/exicon/TagFilter";
 import { DateRangeFilter } from "@/components/shared/DateRangeFilter";
 import { Card, CardContent, CardHeader, CardTitle } from "@/components/ui/card";
@@ -469,6 +469,7 @@ export const ExiconClientPageContent = ({
                   filteredEntries.filter(
                     (entry): entry is ExiconEntry => entry.type === "exicon",
                   ),
+                  "f3-codex-export.csv",
                 )
               }
               variant="outline"

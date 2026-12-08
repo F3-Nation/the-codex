@@ -1,6 +1,7 @@
 "use client";
 
 import { useState, useMemo, useEffect, startTransition } from "react";
+import { exportToCSV } from "@/lib/csv";
 import { useSearchParams, useRouter } from "next/navigation";
 import type { AnyEntry, LexiconEntry } from "@/lib/types";
 import { SearchBar } from "@/components/shared/SearchBar";
@@ -20,54 +21,6 @@ import {
 
 // A helper function to export to CSV
 // This function is robust and handles the potential for different alias types
-function exportToCSV(
-  entries: LexiconEntry[],
-  filename: string = "lexicon-export.csv",
-) {
-  if (!entries || entries.length === 0) {
-    return;
-  }
-
-  const replacer = (_key: string, value: any) =>
-    value === null || value === undefined ? "" : value;
-
-  // Define the CSV header
-  const header = ["ID", "Name", "Description", "Aliases"];
-
-  // Map each entry to a CSV row, handling potential missing data
-  const csvRows = [
-    header.join(","),
-    ...entries.map((entry) =>
-      [
-        JSON.stringify(entry.id, replacer),
-        JSON.stringify(entry.name, replacer),
-        JSON.stringify(entry.description, replacer),
-        // Safely map over aliases, handling both string and object types
-        JSON.stringify(
-          entry.aliases
-            ?.map((alias) => (typeof alias === "string" ? alias : alias.name))
-            .join("; ") || "",
-          replacer,
-        ),
-      ].join(","),
-    ),
-  ];
-
-  const csvString = csvRows.join("\n");
-  const blob = new Blob([csvString], { type: "text/csv;charset=utf-8;" });
-  const link = document.createElement("a");
-  if (link.download !== undefined) {
-    const url = URL.createObjectURL(blob);
-    link.setAttribute("href", url);
-    link.setAttribute("download", filename);
-    link.style.visibility = "hidden";
-    document.body.appendChild(link);
-    link.click();
-    document.body.removeChild(link);
-    URL.revokeObjectURL(url);
-  }
-}
-
 interface LexiconClientPageContentProps {
   initialEntries: AnyEntry[];
 }
@@ -439,6 +392,7 @@ export const LexiconClientPageContent = ({
                   filteredEntries.filter(
                     (entry): entry is LexiconEntry => entry.type === "lexicon",
                   ),
+                  "lexicon-export.csv",
                 )
               }
               variant="outline"
